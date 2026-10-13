@@ -13,11 +13,12 @@ This repo contains **two separate Go modules**:
 - `demo/basic/` — its own module with `replace github.com/the-maldridge/authware => ../../`.
 
 Run build/vet/test commands from the correct directory. There is no
-Makefile, CI, or test suite anywhere in the repo.
+Makefile or CI; the test suite lives in the root module.
 
 ```sh
 go build ./...          # from repo root (library)
 go vet ./...            # from repo root
+go test ./...           # from repo root
 cd demo/basic && go run .   # run the demo on :8000 (user/password)
 ```
 
@@ -28,7 +29,7 @@ cd demo/basic && go run .   # run the demo on :8000 (user/password)
   map; `Initialize(name)` looks one up and calls it.
 - `type.go` — core interfaces: `Authenticator`
   (`AuthUserPassword`, `UserGroups`, `Name`), `Factory`, `Middleware`,
-  `User`, `UserKey`, `Session`.
+  `User`, `UserKey`, `Session`, and the `UserFromContext` helper.
 - `basic.go` — `NewAuth()` builds a `BasicMiddleware` from the
   configured mechanism list; `BasicHandler` is the HTTP basic auth
   middleware; `authByUsernamePassword` walks the authenticator chain
@@ -36,7 +37,8 @@ cd demo/basic && go run .   # run the demo on :8000 (user/password)
 - `login.go` — cookie-session handlers: `LoginHandler` (redirects to
   login path when unauthenticated), `SessionHandler` (same validation
   but passes through without redirect), `LoginFormHandler` (validates
-  form, sets encrypted session cookie), `LogoutHandler`.
+  form, sets encrypted session cookie), `LogoutHandler`. Both handlers
+  share the `sessionFromRequest` validator.
 - `multi.go` — `MultiAuthHandler` picks basic auth if the request has
   a `Authorization` header, else the cookie handler.
 - `errors.go` — sentinel error structs (`ErrDoesNotExist`,
@@ -62,8 +64,13 @@ constructor arguments:
 
 - `AUTHWARE_BASIC_MECHS` — colon-separated mechanism list for
   `NewAuth()` (default `htpasswd`).
-- `AUTHWARE_SESSION_KEY` — see gotcha below.
+- `AUTHWARE_SESSION_KEY` — the session encryption key itself.
+  If unset, a random per-process key is generated and sessions will
+  not survive restarts.
 - `AUTHWARE_SESSION_LIFETIME` — Go duration, default `1h`.
+- `AUTHWARE_STRICT_GROUPS` — bool, default `false`. When true, a
+  `UserGroups` error denies the request instead of authenticating
+  with an empty group set.
 - `AUTHWARE_HTPASSWD_FILE` / `AUTHWARE_HTGROUP_FILE` — default
   `.htpasswd` / `.htgroup`.
 - `AUTHWARE_LDAP_URL`, `AUTHWARE_LDAP_BASEDN`, `AUTHWARE_LDAP_GROUPATTR`
@@ -74,38 +81,28 @@ constructor arguments:
 
 ## Gotchas
 
-- **`NewAuth()` double-looks-up the session key** (`basic.go:34-42`):
-  it reads `AUTHWARE_SESSION_KEY`, then passes that *value* to
-  `os.Getenv` again. If the var is unset it generates a random key
-  name and looks that up (always empty). So setting
-  `AUTHWARE_SESSION_KEY` to a literal key does not do what you'd
-  expect; the value must itself be the name of another env var.
-  Treat this as existing behavior, not something to "fix" casually.
-- **`MultiAuthHandler` depends on `LoginHandler` having been called
-  first**: `LoginHandler` stores its result in `b.cookieHandler`, and
-  `MultiAuthHandler` calls `b.cookieHandler(next)` directly. If
-  `LoginHandler` was never invoked on that middleware instance,
-  `cookieHandler` is nil and the cookie path panics.
 - **PAM is behind a build tag**: `backend/pam/pam.go` has
-  `//go:build pam`; `disabled.go` has `//go:build !pam` and compiles
-  to a no-op. Building with `-tags pam` requires PAM headers
+  `//go:build pam`; `disabled.go` has `//go:build !pam` and registers
+  a factory that returns an error telling the operator to build with
+  `-tags pam`. Building with the tag requires PAM headers
   (`pam-devel`/`pam-dev`). The default build never links PAM.
-- **htpasswd backend spawns a SIGHUP-reload goroutine per `New()`
-  call** (`backend/htpasswd/htpasswd.go:56-70`). Multiple
-  initializations register multiple signal listeners.
-- **LDAP backend dials a fresh connection per request** (no pooling)
-  and requires anonymous bind for the group search.
-- **`UserGroups` errors are swallowed by the middleware**
-  (`basic.go:74-78`): a user still authenticates with an empty group
-  set if group lookup fails.
+- **The LDAP backend dials a fresh connection per request** (no
+  pooling) and requires anonymous bind for the group search, so the
+  LDAP server must allow anonymous reads of the group attribute under
+  the base DN.
+- **`UserGroups` errors are swallowed by the middleware by default**
+  (`basic.go`): a user still authenticates with an empty group set if
+  group lookup fails. Set `AUTHWARE_STRICT_GROUPS=true` to deny the
+  request instead.
 - **`User.Identity` is the user-supplied string**, not necessarily
   what was sent to the backend (e.g. LDAP bind template expansion).
-- **Consumers retrieve the user via type assertion**:
-  `r.Context().Value(authware.UserKey{}).(authware.User)` — the
-  assertion will panic if the request wasn't authenticated by an
-  authware middleware.
+- **Consumers should retrieve the user via `UserFromContext`**
+  (`type.go`), which returns a two-value result instead of panicking
+  on a request that wasn't authenticated by an authware middleware.
+  The raw `r.Context().Value(authware.UserKey{}).(authware.User)`
+  assertion still works but will panic if the key is absent.
 - **The `.htgroup` file must exist** (may be empty) or htpasswd
-  `New()` fails.
+  `New()` fails with an error explaining that it may be empty.
 
 ## Conventions
 

@@ -9,3 +9,30 @@ not support.
 
 For information on how to use this library, consult the [basic
 demo](./demo/basic/).
+
+## Configuration
+
+All configuration is read from environment variables:
+
+- `AUTHWARE_BASIC_MECHS` — colon-separated list of authentication
+  mechanisms to try in order (default `htpasswd`).
+- `AUTHWARE_SESSION_KEY` — the session cookie encryption key. If
+  unset, a random per-process key is generated and sessions will not
+  survive restarts.
+- `AUTHWARE_SESSION_LIFETIME` — Go duration for session cookies
+  (default `1h`).
+- `AUTHWARE_STRICT_GROUPS` — bool (default `false`). When true, a
+  group lookup failure denies the request instead of authenticating
+  the user with an empty group set.
+- `AUTHWARE_HTPASSWD_FILE` / `AUTHWARE_HTGROUP_FILE` — file paths for
+  the htpasswd backend (default `.htpasswd` / `.htgroup`). The
+  htgroup file must exist, but may be empty.
+- `AUTHWARE_LDAP_URL`, `AUTHWARE_LDAP_BASEDN`,
+  `AUTHWARE_LDAP_GROUPATTR`, `AUTHWARE_LDAP_BIND_TEMPLATE` —
+  configuration for the LDAP backend. The bind template is a string
+  with `%s` replaced by the username.
+- `AUTHWARE_PAM_SERVICE` — PAM service name (default `passwd`). The
+  PAM backend must be enabled with `-tags pam`.
+
+The NetAuth backend reads the system NetAuth configuration file
+instead of environment variables.

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/meehow/securebytes"
@@ -16,9 +17,13 @@ import (
 func NewAuth() (*BasicMiddleware, error) {
 	x := new(BasicMiddleware)
 
-	ai, ok := os.LookupEnv("AUTHWARE_BASIC_MECHS")
-	authsList := strings.Split(ai, ":")
-	if len(authsList) == 0 || !ok {
+	authsList := []string{}
+	for _, mech := range strings.Split(os.Getenv("AUTHWARE_BASIC_MECHS"), ":") {
+		if mech != "" {
+			authsList = append(authsList, mech)
+		}
+	}
+	if len(authsList) == 0 {
 		authsList = []string{"htpasswd"}
 		slog.Warn("No auth mechanisms specified, defaulting to built in list", "list", authsList)
 	}
@@ -31,15 +36,26 @@ func NewAuth() (*BasicMiddleware, error) {
 		x.a = append(x.a, a)
 	}
 
-	sk := os.Getenv("AUTHWARE_SESSION_KEY")
-	if sk == "" {
-		sk = rand.Text()
+	key := os.Getenv("AUTHWARE_SESSION_KEY")
+	if key == "" {
+		key = rand.Text()
+		slog.Warn("AUTHWARE_SESSION_KEY not set; using a random per-process key. Sessions will not survive restarts.")
 	}
 
 	x.sb = securebytes.New(
-		[]byte(os.Getenv(sk)),
+		[]byte(key),
 		securebytes.JSONSerializer{},
 	)
+
+	sg := os.Getenv("AUTHWARE_STRICT_GROUPS")
+	if sg != "" {
+		strict, err := strconv.ParseBool(sg)
+		if err != nil {
+			slog.Warn("Invalid AUTHWARE_STRICT_GROUPS value, defaulting to false", "value", sg, "error", err)
+		} else {
+			x.strictGroups = strict
+		}
+	}
 
 	return x, nil
 }
@@ -73,7 +89,11 @@ func (b *BasicMiddleware) authByUsernamePassword(ctx context.Context, user, pass
 		if a.AuthUserPassword(ctx, user, pass) == nil {
 			groups, err := a.UserGroups(ctx, user)
 			if err != nil {
-				slog.Warn("Error while retriving user groups", "error", err)
+				if b.strictGroups {
+					slog.Warn("Error while retrieving user groups, denying request", "mech", a.Name(), "error", err)
+					return User{}, err
+				}
+				slog.Warn("Error while retrieving user groups", "mech", a.Name(), "error", err)
 				groups = make(map[string]struct{})
 			}
 

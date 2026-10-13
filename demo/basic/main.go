@@ -96,7 +96,11 @@ Password: <input type="password" name="password" /><br />
 func secureLanding(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintln(w, "You're on a secure prefix, this prefix is authenticated")
 
-	user := r.Context().Value(authware.UserKey{}).(authware.User)
+	user, ok := authware.UserFromContext(r.Context())
+	if !ok {
+		fmt.Fprintln(w, "No user found in the request context")
+		return
+	}
 	fmt.Fprintf(w, "You are authenticated as '%s' by '%s'\n", user.Identity, user.AuthedBy)
 	if len(user.Groups) > 0 {
 		fmt.Fprintln(w, "You have membership in the following groups")

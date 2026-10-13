@@ -7,42 +7,50 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 )
+
+// sessionFromRequest validates the session cookie on r and returns
+// the stored user, or false if the cookie is missing, invalid, or
+// expired.
+func (b *BasicMiddleware) sessionFromRequest(r *http.Request) (User, bool) {
+	cookie, err := r.Cookie("session")
+	if err != nil {
+		return User{}, false
+	}
+	var session Session
+	if err := b.sb.DecryptBase64(cookie.Value, &session); err != nil {
+		return User{}, false
+	}
+	if time.Now().After(session.Expires) {
+		// Session Expired
+		return User{}, false
+	}
+	return session.User, true
+}
 
 // LoginHandler sets up a middleware that handles input from a login
 // form and sets a cookie.
 func (b *BasicMiddleware) LoginHandler(loginPath string) func(http.Handler) http.Handler {
-	b.cookieHandler = func(next http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			loginURL := url.URL{Path: loginPath}
-			nextPath := r.URL.EscapedPath()
-			q := loginURL.Query()
-			q.Add("next", nextPath)
-			loginURL.RawQuery = q.Encode()
-			// Check if a cookie exists and if its valid
-			var session Session
-			cookie, err := r.Cookie("session")
-			if err != nil {
-				http.Redirect(w, r, loginURL.String(), http.StatusSeeOther)
-				return
-			}
-			if err = b.sb.DecryptBase64(cookie.Value, &session); err != nil {
-				http.Redirect(w, r, loginURL.String(), http.StatusSeeOther)
-				return
-			}
-			if time.Now().After(session.Expires) {
-				// Session Expired
+			user, ok := b.sessionFromRequest(r)
+			if !ok {
+				loginURL := url.URL{Path: loginPath}
+				nextPath := r.URL.EscapedPath()
+				q := loginURL.Query()
+				q.Add("next", nextPath)
+				loginURL.RawQuery = q.Encode()
 				http.Redirect(w, r, loginURL.String(), http.StatusSeeOther)
 				return
 			}
 
 			// Serve the rest of the chain with the user in the
 			// request context.
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), UserKey{}, session.User)))
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), UserKey{}, user)))
 		})
 	}
-	return b.cookieHandler
 }
 
 // SessionHandler does the same verification that the LoginHandler
@@ -50,25 +58,15 @@ func (b *BasicMiddleware) LoginHandler(loginPath string) func(http.Handler) http
 func (b *BasicMiddleware) SessionHandler() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var session Session
-			cookie, err := r.Cookie("session")
-			if err != nil {
-				next.ServeHTTP(w, r)
-				return
-			}
-			if err = b.sb.DecryptBase64(cookie.Value, &session); err != nil {
-				next.ServeHTTP(w, r)
-				return
-			}
-			if time.Now().After(session.Expires) {
-				// Session Expired
+			user, ok := b.sessionFromRequest(r)
+			if !ok {
 				next.ServeHTTP(w, r)
 				return
 			}
 
 			// Serve the rest of the chain with the user in the
 			// request context.
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), UserKey{}, session.User)))
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), UserKey{}, user)))
 		})
 	}
 }
@@ -79,6 +77,7 @@ func (b *BasicMiddleware) LogoutHandler(nextPath string) func(w http.ResponseWri
 	return func(w http.ResponseWriter, r *http.Request) {
 		c := &http.Cookie{
 			Name:    "session",
+			Path:    "/",
 			Expires: time.Now().Add(time.Minute * -1),
 		}
 		http.SetCookie(w, c)
@@ -93,7 +92,11 @@ func (b *BasicMiddleware) LoginFormHandler(userField, passField, defaultNext str
 	if duration == "" {
 		duration = "1h"
 	}
-	sessionLifetime, _ := time.ParseDuration(duration)
+	sessionLifetime, err := time.ParseDuration(duration)
+	if err != nil {
+		slog.Warn("Invalid AUTHWARE_SESSION_LIFETIME value, defaulting to 1h", "value", duration, "error", err)
+		sessionLifetime = time.Hour
+	}
 
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseForm(); err != nil {
@@ -129,8 +132,8 @@ func (b *BasicMiddleware) LoginFormHandler(userField, passField, defaultNext str
 		}
 		http.SetCookie(w, cookie)
 		next := r.URL.Query().Get("next")
-		if next == "" {
-			slog.Debug("Default value for next used on login")
+		if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+			slog.Debug("Default value for next used on login", "next", next)
 			next = defaultNext
 		}
 		http.Redirect(w, r, next, http.StatusSeeOther)

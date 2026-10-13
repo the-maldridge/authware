@@ -2,8 +2,14 @@
 
 package pam
 
-import "log/slog"
+import (
+	"errors"
+
+	"github.com/the-maldridge/authware"
+)
 
 func init() {
-	slog.Info("PAM support not enabled in Authware")
+	authware.RegisterFactory("pam", func() (authware.Authenticator, error) {
+		return nil, errors.New("pam backend not enabled; build with -tags pam (requires PAM headers)")
+	})
 }

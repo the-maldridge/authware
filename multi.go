@@ -1,6 +1,7 @@
 package authware
 
 import (
+	"context"
 	"net/http"
 )
 
@@ -13,8 +14,8 @@ func (b *BasicMiddleware) MultiAuthHandler() func(http.Handler) http.Handler {
 				b.BasicHandler(next).ServeHTTP(w, r)
 				return
 			}
-			if _, err := r.Cookie("session"); err == nil {
-				b.cookieHandler(next).ServeHTTP(w, r)
+			if user, ok := b.sessionFromRequest(r); ok {
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), UserKey{}, user)))
 				return
 			}
 			w.WriteHeader(http.StatusUnauthorized)

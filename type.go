@@ -28,6 +28,13 @@ type Authenticator interface {
 // applications that want to have access to it later.
 type UserKey struct{}
 
+// UserFromContext returns the User stored in ctx by an authware
+// middleware, and false if none is present.
+func UserFromContext(ctx context.Context) (User, bool) {
+	u, ok := ctx.Value(UserKey{}).(User)
+	return u, ok
+}
+
 // User is the normalized type that is returned for any authenticated
 // entity.
 type User struct {
@@ -59,7 +66,7 @@ type BasicMiddleware struct {
 
 	sb *securebytes.SecureBytes
 
-	cookieHandler Middleware
+	strictGroups bool
 }
 
 // Session contains the information that is encoded into the session

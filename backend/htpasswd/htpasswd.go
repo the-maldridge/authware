@@ -2,9 +2,11 @@ package htpasswd
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/tg123/go-htpasswd"
@@ -15,7 +17,42 @@ import (
 var (
 	htpasswdFile string
 	htgroupFile  string
+
+	reloadMu   sync.Mutex
+	reloadOnce sync.Once
+	instances  []*htpasswdBackend
 )
+
+// registerReload adds h to the set of instances reloaded on SIGHUP,
+// starting a single shared signal listener for the process.
+func registerReload(h *htpasswdBackend) {
+	reloadMu.Lock()
+	instances = append(instances, h)
+	reloadMu.Unlock()
+
+	reloadOnce.Do(func() {
+		rChan := make(chan os.Signal, 1)
+		signal.Notify(rChan, syscall.SIGHUP)
+
+		go func() {
+			for range rChan {
+				reloadMu.Lock()
+				list := append([]*htpasswdBackend(nil), instances...)
+				reloadMu.Unlock()
+
+				for _, h := range list {
+					if err := h.f.Reload(nil); err != nil {
+						slog.Warn("Error reloading htpasswd", "error", err)
+					}
+					if err := h.g.ReloadGroups(nil); err != nil {
+						slog.Warn("Error reloading htgroup", "error", err)
+					}
+				}
+				slog.Info("Reloaded htpasswd and htgroup")
+			}
+		}()
+	})
+}
 
 type htpasswdBackend struct {
 	f *htpasswd.File
@@ -45,6 +82,9 @@ func New() (authware.Authenticator, error) {
 
 	g, err := htpasswd.NewGroups(htgroupFile, nil)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("htgroup file %q does not exist; create it (it may be empty): %w", htgroupFile, err)
+		}
 		return nil, err
 	}
 
@@ -53,21 +93,7 @@ func New() (authware.Authenticator, error) {
 		g: g,
 	}
 
-	rChan := make(chan os.Signal, 1)
-	signal.Notify(rChan, syscall.SIGHUP)
-
-	go func() {
-		for {
-			<-rChan
-			if err := f.Reload(nil); err != nil {
-				slog.Warn("Error reloading htpasswd", "error", err)
-			}
-			if err := g.ReloadGroups(nil); err != nil {
-				slog.Warn("Error reloading htgroup", "error", err)
-			}
-			slog.Info("Reloaded htpasswd and htgroup")
-		}
-	}()
+	registerReload(&x)
 
 	slog.Info("Initialized", "htpasswd", htpasswdFile, "htgroup", htgroupFile)
 	return &x, nil

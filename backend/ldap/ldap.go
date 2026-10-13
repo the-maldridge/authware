@@ -3,7 +3,6 @@ package ldap
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -12,6 +11,14 @@ import (
 
 	"github.com/the-maldridge/authware"
 )
+
+// Package ldap provides an authware backend that authenticates
+// against an LDAP server.
+//
+// A fresh connection is dialed for each authentication and group
+// lookup. The group search is performed with an anonymous bind, so
+// the LDAP server must allow anonymous reads of the group attribute
+// under the configured base DN.
 
 func init() {
 	authware.RegisterFactory("ldap", New)
@@ -57,8 +64,10 @@ func (l *ldapBackend) AuthUserPassword(ctx context.Context, user, pass string) e
 		slog.Error("Error dialing LDAP server", "error", err)
 		return err
 	}
+	defer ldc.Close()
 
-	if err := ldc.Bind(fmt.Sprintf(l.bindTmpl, user), pass); err != nil {
+	bindDN := strings.Replace(l.bindTmpl, "%s", user, 1)
+	if err := ldc.Bind(bindDN, pass); err != nil {
 		return err
 	}
 	return nil
@@ -70,6 +79,7 @@ func (l *ldapBackend) UserGroups(ctx context.Context, user string) (map[string]s
 		slog.Error("Error dialing LDAP server", "error", err)
 		return nil, err
 	}
+	defer ldc.Close()
 
 	searchReq := ldap.NewSearchRequest(
 		l.base,                        // BaseDN
@@ -78,7 +88,7 @@ func (l *ldapBackend) UserGroups(ctx context.Context, user string) (map[string]s
 		1,                             // SizeLimit - We only expect to match exactly one user
 		10,                            // TimeLimit
 		false,                         // TypesOnly
-		fmt.Sprintf("(uid=%s)", user), // Filter - Should match authenticated user
+		"(uid="+ldap.EscapeFilter(user)+")", // Filter - Should match authenticated user
 		[]string{l.groupAttr},         // Attributes
 		nil,                           // Controls
 	)
