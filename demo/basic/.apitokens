@@ -1,0 +1,3 @@
+# API tokens for the demo. Each line: <sha256-hex> <identity> [groups]
+# The token below is the SHA-256 of "demo-token".
+7c43ef5ae21d43ce2743f770c68e24def1a43ee2f416d2438410c8af7af2ff2c user demo

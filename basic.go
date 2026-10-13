@@ -36,6 +36,21 @@ func NewAuth() (*BasicMiddleware, error) {
 		x.a = append(x.a, a)
 	}
 
+	tokenList := []string{}
+	for _, mech := range strings.Split(os.Getenv("AUTHWARE_TOKEN_MECHS"), ":") {
+		if mech != "" {
+			tokenList = append(tokenList, mech)
+		}
+	}
+	for _, mech := range tokenList {
+		ta, err := InitializeToken(mech)
+		if err != nil {
+			slog.Error("Could not initialize token auth", "mechanism", mech, "error", err)
+			return nil, err
+		}
+		x.ta = append(x.ta, ta)
+	}
+
 	key := os.Getenv("AUTHWARE_SESSION_KEY")
 	if key == "" {
 		key = rand.Text()
@@ -103,6 +118,31 @@ func (b *BasicMiddleware) authByUsernamePassword(ctx context.Context, user, pass
 				Groups:   groups,
 			}
 			return usr, nil
+		}
+	}
+	return User{}, ErrUnauthenticated{}
+}
+
+// bearerToken extracts the token from an "Authorization: Bearer
+// <token>" header, returning false if the header is absent or does
+// not use the Bearer scheme.
+func bearerToken(r *http.Request) (string, bool) {
+	h := r.Header.Get("Authorization")
+	const p = "Bearer "
+	if len(h) > len(p) && strings.EqualFold(h[:len(p)], p) {
+		return strings.TrimSpace(h[len(p):]), true
+	}
+	return "", false
+}
+
+// authenticateToken walks the token authenticator chain in order,
+// first match wins.
+func (b *BasicMiddleware) authenticateToken(ctx context.Context, token string) (User, error) {
+	for _, ta := range b.ta {
+		slog.Debug("Attempting token authentication", "mech", ta.Name())
+		if u, err := ta.AuthToken(ctx, token); err == nil {
+			u.AuthedBy = ta.Name()
+			return u, nil
 		}
 	}
 	return User{}, ErrUnauthenticated{}

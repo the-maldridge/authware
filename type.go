@@ -12,6 +12,10 @@ import (
 // an auth method.
 type Factory func() (Authenticator, error)
 
+// A TokenFactory is an initializer that makes a concrete
+// instantiation of a token auth method.
+type TokenFactory func() (TokenAuthenticator, error)
+
 // Authenticator authenticates a user based on some information they
 // have provided.  If an authenticator cannot satisfy a given request,
 // it should return non-nil and the next authenticator in the chain
@@ -20,6 +24,19 @@ type Factory func() (Authenticator, error)
 type Authenticator interface {
 	AuthUserPassword(context.Context, string, string) error
 	UserGroups(context.Context, string) (map[string]struct{}, error)
+	Name() string
+}
+
+// TokenAuthenticator authenticates a request using an opaque API
+// token.  Unlike Authenticator, the client supplies only the token;
+// the backend resolves it to a User (identity and groups).
+type TokenAuthenticator interface {
+	// AuthToken looks up token and returns the resolved User, or an
+	// error if the token is unknown, invalid, or expired.
+	// Implementors should not set User.AuthedBy; the middleware
+	// stamps it.
+	AuthToken(context.Context, string) (User, error)
+	// Name returns the mechanism name.
 	Name() string
 }
 
@@ -63,6 +80,8 @@ type Middleware func(http.Handler) http.Handler
 // handler chain.
 type BasicMiddleware struct {
 	a []Authenticator
+
+	ta []TokenAuthenticator
 
 	sb *securebytes.SecureBytes
 

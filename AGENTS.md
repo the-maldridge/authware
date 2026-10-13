@@ -1,9 +1,9 @@
 # AGENTS.md
 
 authware is a Go library providing HTTP auth middlewares (basic auth,
-login-form/cookie sessions, multi-scheme) with pluggable backends
-(htpasswd, LDAP, PAM, NetAuth). It is a library, not an application;
-the only runnable code is the demo.
+login-form/cookie sessions, bearer tokens, multi-scheme) with pluggable
+backends (htpasswd, LDAP, PAM, NetAuth, apitoken). It is a library, not
+an application; the only runnable code is the demo.
 
 ## Modules
 
@@ -24,27 +24,39 @@ cd demo/basic && go run .   # run the demo on :8000 (user/password)
 
 ## Architecture
 
-- `authware.go` — global factory registry. `RegisterFactory(name, f)`
+- `authware.go` — global factory registries. `RegisterFactory(name, f)`
   stores a `Factory` (a `func() (Authenticator, error)`) in a package
-  map; `Initialize(name)` looks one up and calls it.
+  map; `Initialize(name)` looks one up and calls it. The token
+  equivalents `RegisterTokenFactory` / `InitializeToken` do the same
+  for `TokenFactory` / `TokenAuthenticator`.
 - `type.go` — core interfaces: `Authenticator`
-  (`AuthUserPassword`, `UserGroups`, `Name`), `Factory`, `Middleware`,
+  (`AuthUserPassword`, `UserGroups`, `Name`), `TokenAuthenticator`
+  (`AuthToken`, `Name`), `Factory`, `TokenFactory`, `Middleware`,
   `User`, `UserKey`, `Session`, and the `UserFromContext` helper.
+  The two credential models are parallel: `Authenticator` validates a
+  client-asserted identity (user + password), while
+  `TokenAuthenticator` resolves an identity from a bearer token alone.
 - `basic.go` — `NewAuth()` builds a `BasicMiddleware` from the
-  configured mechanism list; `BasicHandler` is the HTTP basic auth
+  configured mechanism lists (`AUTHWARE_BASIC_MECHS` and
+  `AUTHWARE_TOKEN_MECHS`); `BasicHandler` is the HTTP basic auth
   middleware; `authByUsernamePassword` walks the authenticator chain
-  in order, first match wins.
+  in order, first match wins; `bearerToken` extracts the token from
+  the `Authorization` header; `authenticateToken` walks the token
+  chain the same way.
 - `login.go` — cookie-session handlers: `LoginHandler` (redirects to
   login path when unauthenticated), `SessionHandler` (same validation
   but passes through without redirect), `LoginFormHandler` (validates
   form, sets encrypted session cookie), `LogoutHandler`. Both handlers
   share the `sessionFromRequest` validator.
 - `multi.go` — `MultiAuthHandler` picks basic auth if the request has
-  a `Authorization` header, else the cookie handler, else `401`.
+  a `Authorization` header, else a bearer token (only when token
+  mechanisms are configured), else the cookie handler, else `401`.
   `OptionalAuthHandler` does the same best-effort lookup but passes
   through as anonymous (no user in context) when no credentials are
   present; it only returns `401` when explicit basic auth credentials
-  fail validation.
+  or a bearer token fail validation. `TokenAuthHandler` is a
+  dedicated bearer-token middleware: no token or a failing token
+  yields `401` with a `WWW-Authenticate: Bearer` header.
 - `errors.go` — sentinel error structs (`ErrDoesNotExist`,
   `ErrUnauthenticated`, `ErrBackendInternal`), returned as pointers
   via `new(authware.ErrUnauthenticated)`.
@@ -59,7 +71,9 @@ means `Initialize` returns `ErrDoesNotExist` at runtime, not a compile
 error. When adding a new backend, follow this pattern exactly:
 package named after the mechanism, `init()` registering the factory,
 `New()` reading config, unexported struct implementing
-`authware.Authenticator`.
+`authware.Authenticator`. Token backends do the same with
+`RegisterTokenFactory` and `authware.TokenAuthenticator` (see
+`backend/apitoken/`).
 
 ### Configuration is environment variables only
 
@@ -68,6 +82,10 @@ constructor arguments:
 
 - `AUTHWARE_BASIC_MECHS` — colon-separated mechanism list for
   `NewAuth()` (default `htpasswd`).
+- `AUTHWARE_TOKEN_MECHS` — colon-separated token mechanism list for
+  `NewAuth()` (default empty; token auth is opt-in). When set,
+  `MultiAuthHandler` / `OptionalAuthHandler` accept bearer tokens and
+  `TokenAuthHandler` becomes usable.
 - `AUTHWARE_SESSION_KEY` — the session encryption key itself.
   If unset, a random per-process key is generated and sessions will
   not survive restarts.
@@ -80,6 +98,10 @@ constructor arguments:
 - `AUTHWARE_LDAP_URL`, `AUTHWARE_LDAP_BASEDN`, `AUTHWARE_LDAP_GROUPATTR`
   (usually `memberOf`), `AUTHWARE_LDAP_BIND_TEMPLATE` (string with `%s`).
 - `AUTHWARE_PAM_SERVICE` — default `passwd`.
+- `AUTHWARE_APITOKEN_FILE` — token file for the `apitoken` backend
+  (default `.apitokens`). Format: one `<sha256-hex> <identity>
+  [group1,group2,...]` per line; `#` comments and blank lines are
+  skipped. Tokens are stored as SHA-256 digests.
 - NetAuth uses the system NetAuth config file (viper: `/etc/netauth/`,
   `$HOME/.netauth`, `.`), not env vars.
 
@@ -122,5 +144,5 @@ constructor arguments:
 - The demo (`demo/basic/main.go`) is the reference for correct
   wiring: blank imports for backends, `NewAuth()`, then
   `BasicHandler` / `LoginHandler` + `LoginFormHandler` /
-  `MultiAuthHandler` / `OptionalAuthHandler` on chi routes. Update it
-  when adding features.
+  `MultiAuthHandler` / `OptionalAuthHandler` / `TokenAuthHandler` on
+  chi routes. Update it when adding features.

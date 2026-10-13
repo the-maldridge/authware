@@ -16,6 +16,10 @@ All configuration is read from environment variables:
 
 - `AUTHWARE_BASIC_MECHS` — colon-separated list of authentication
   mechanisms to try in order (default `htpasswd`).
+- `AUTHWARE_TOKEN_MECHS` — colon-separated list of bearer token
+  mechanisms (default empty; token auth is opt-in). When set,
+  `MultiAuthHandler` and `OptionalAuthHandler` accept `Authorization:
+  Bearer` tokens, and `TokenAuthHandler` can be used on its own.
 - `AUTHWARE_SESSION_KEY` — the session cookie encryption key. If
   unset, a random per-process key is generated and sessions will not
   survive restarts.
@@ -33,6 +37,11 @@ All configuration is read from environment variables:
   with `%s` replaced by the username.
 - `AUTHWARE_PAM_SERVICE` — PAM service name (default `passwd`). The
   PAM backend must be enabled with `-tags pam`.
+- `AUTHWARE_APITOKEN_FILE` — token file for the `apitoken` backend
+  (default `.apitokens`). One `<sha256-hex> <identity>
+  [group1,group2,...]` per line; `#` comments and blank lines are
+  skipped. Tokens are stored as SHA-256 digests, so the file holds no
+  usable secrets.
 
 The NetAuth backend reads the system NetAuth configuration file
 instead of environment variables.
