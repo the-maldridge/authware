@@ -51,6 +51,11 @@ func main() {
 		r.Get("/", secureLanding)
 	})
 
+	r.Route("/optional", func(r chi.Router) {
+		r.Use(basic.OptionalAuthHandler())
+		r.Get("/", secureLanding)
+	})
+
 	// Start up the webserver and wait forever.
 	go func() {
 		s.Handler = r
@@ -61,6 +66,7 @@ func main() {
 	slog.Info("Try loading http://localhost:8000/basic/ for basic auth")
 	slog.Info("Try loading http://localhost:8000/logged-in/ for login auth")
 	slog.Info("Try loading http://localhost:8000/multi/ for multi-auth matching")
+	slog.Info("Try loading http://localhost:8000/optional/ for best-effort auth (anonymous allowed)")
 	slog.Info("htpassword credentials", "username", "user", "password", "password")
 
 	// Cleanly shut down the webserver on C-c.

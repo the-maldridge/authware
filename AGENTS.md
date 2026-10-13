@@ -40,7 +40,11 @@ cd demo/basic && go run .   # run the demo on :8000 (user/password)
   form, sets encrypted session cookie), `LogoutHandler`. Both handlers
   share the `sessionFromRequest` validator.
 - `multi.go` — `MultiAuthHandler` picks basic auth if the request has
-  a `Authorization` header, else the cookie handler.
+  a `Authorization` header, else the cookie handler, else `401`.
+  `OptionalAuthHandler` does the same best-effort lookup but passes
+  through as anonymous (no user in context) when no credentials are
+  present; it only returns `401` when explicit basic auth credentials
+  fail validation.
 - `errors.go` — sentinel error structs (`ErrDoesNotExist`,
   `ErrUnauthenticated`, `ErrBackendInternal`), returned as pointers
   via `new(authware.ErrUnauthenticated)`.
@@ -118,4 +122,5 @@ constructor arguments:
 - The demo (`demo/basic/main.go`) is the reference for correct
   wiring: blank imports for backends, `NewAuth()`, then
   `BasicHandler` / `LoginHandler` + `LoginFormHandler` /
-  `MultiAuthHandler` on chi routes. Update it when adding features.
+  `MultiAuthHandler` / `OptionalAuthHandler` on chi routes. Update it
+  when adding features.

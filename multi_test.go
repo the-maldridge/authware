@@ -86,3 +86,98 @@ func TestMultiAuthHandlerInvalidCookie(t *testing.T) {
 		t.Fatalf("expected 401, got %d", rec.Code)
 	}
 }
+
+func TestOptionalAuthHandlerAnonymous(t *testing.T) {
+	m := newTestMiddleware(t)
+
+	handler := m.OptionalAuthHandler()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := UserFromContext(r.Context()); ok {
+			t.Error("expected no user in context for anonymous request")
+		}
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/multi/", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+}
+
+func TestOptionalAuthHandlerInvalidCookieIsAnonymous(t *testing.T) {
+	m := newTestMiddleware(t)
+
+	handler := m.OptionalAuthHandler()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := UserFromContext(r.Context()); ok {
+			t.Error("expected no user in context for invalid cookie")
+		}
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/multi/", nil)
+	req.AddCookie(&http.Cookie{Name: "session", Value: "not-a-valid-cookie"})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+}
+
+func TestOptionalAuthHandlerSession(t *testing.T) {
+	m := newTestMiddleware(t)
+
+	handler := m.OptionalAuthHandler()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, ok := UserFromContext(r.Context())
+		if !ok {
+			t.Fatal("expected user in context")
+		}
+		if u.Identity != "user" {
+			t.Errorf("unexpected identity %q", u.Identity)
+		}
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/multi/", nil)
+	req.AddCookie(sessionCookie(t, m))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+}
+
+func TestOptionalAuthHandlerBasicAuth(t *testing.T) {
+	m := newTestMiddleware(t)
+
+	handler := m.OptionalAuthHandler()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, ok := UserFromContext(r.Context())
+		if !ok {
+			t.Fatal("expected user in context")
+		}
+		if u.Identity != "user" {
+			t.Errorf("unexpected identity %q", u.Identity)
+		}
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/multi/", nil)
+	req.SetBasicAuth("user", "pass")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+}
+
+func TestOptionalAuthHandlerBadBasicAuth(t *testing.T) {
+	m := newTestMiddleware(t)
+
+	handler := m.OptionalAuthHandler()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("next should not be called with failing basic auth")
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/multi/", nil)
+	req.SetBasicAuth("user", "wrong")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", rec.Code)
+	}
+}
