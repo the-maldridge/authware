@@ -57,6 +57,10 @@ func (b *netAuthBackend) AuthUserPassword(ctx context.Context, user, pass string
 
 func (b *netAuthBackend) UserGroups(ctx context.Context, user string) (map[string]struct{}, error) {
 	groups, err := b.nacl.EntityGroups(ctx, user)
+	// A name the server has never heard of is not a backend fault.
+	if status.Code(err) == codes.NotFound {
+		return nil, new(authware.ErrUnauthenticated)
+	}
 	if status.Code(err) != codes.OK {
 		slog.Warn("RPC Error: ", "error", err)
 		return nil, err
