@@ -112,10 +112,19 @@ func (l *ldapBackend) UserGroups(ctx context.Context, user string) (map[string]s
 		// spec for parsing a DN.  In reality this will work
 		// for 99% of use cases, and is easier to reason about
 		// what its doing.
-		grp := strings.Split(strings.Split(g, ",")[0], "=")[1]
-		groups[grp] = struct{}{}
+		groups[groupName(g)] = struct{}{}
 	}
 	return groups, nil
+}
+
+// groupName takes the value of the first component of a DN, and returns a
+// value that is not a DN unchanged.
+func groupName(value string) string {
+	first, _, _ := strings.Cut(value, ",")
+	if _, name, ok := strings.Cut(first, "="); ok {
+		return name
+	}
+	return value
 }
 
 func (l *ldapBackend) Name() string {
