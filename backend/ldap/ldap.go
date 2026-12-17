@@ -10,6 +10,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/the-maldridge/authware"
+	"github.com/the-maldridge/authware/internal/listing"
 )
 
 // Package ldap provides an authware backend that authenticates
@@ -29,7 +30,16 @@ type ldapBackend struct {
 	base      string
 	groupAttr string
 	bindTmpl  string
+
+	userFilter  string
+	groupFilter string
 }
+
+// The default filters used for listing.
+const (
+	defaultUserFilter  = "(objectClass=person)"
+	defaultGroupFilter = "(|(objectClass=groupOfNames)(objectClass=groupOfUniqueNames)(objectClass=posixGroup))"
+)
 
 // New obtains a new authentication service that uses an LDAP server.
 func New() (authware.Authenticator, error) {
@@ -38,6 +48,15 @@ func New() (authware.Authenticator, error) {
 		base:      os.Getenv("AUTHWARE_LDAP_BASEDN"),
 		groupAttr: os.Getenv("AUTHWARE_LDAP_GROUPATTR"),
 		bindTmpl:  os.Getenv("AUTHWARE_LDAP_BIND_TEMPLATE"),
+
+		userFilter:  os.Getenv("AUTHWARE_LDAP_USER_FILTER"),
+		groupFilter: os.Getenv("AUTHWARE_LDAP_GROUP_FILTER"),
+	}
+	if x.userFilter == "" {
+		x.userFilter = defaultUserFilter
+	}
+	if x.groupFilter == "" {
+		x.groupFilter = defaultGroupFilter
 	}
 
 	if x.url == "" {
@@ -125,6 +144,77 @@ func groupName(value string) string {
 		return name
 	}
 	return value
+}
+
+// ListUsers implements authware.UserLister, naming users by uid as the
+// group lookup does.  Like that lookup it binds anonymously.
+func (l *ldapBackend) ListUsers(ctx context.Context, q authware.ListQuery) ([]string, bool, error) {
+	return l.list(ctx, l.userFilter, "uid", q)
+}
+
+// ListGroups implements authware.GroupLister, naming groups by cn.
+func (l *ldapBackend) ListGroups(ctx context.Context, q authware.ListQuery) ([]string, bool, error) {
+	return l.list(ctx, l.groupFilter, "cn", q)
+}
+
+// ldapPageSize is how many entries are requested at a time when listing.
+const ldapPageSize = 500
+
+// list pages through every entry matching filter and collects attr.  It
+// stops once it has more than the limit, so a truncated result is whichever
+// entries the server sent first, sorted.
+func (l *ldapBackend) list(ctx context.Context, filter, attr string, q authware.ListQuery) ([]string, bool, error) {
+	ldc, err := ldap.DialURL(l.url)
+	if err != nil {
+		slog.Error("Error dialing LDAP server", "error", err)
+		return nil, false, err
+	}
+	defer ldc.Close()
+
+	if q.Prefix != "" {
+		filter = "(&" + filter + "(" + attr + "=" + ldap.EscapeFilter(q.Prefix) + "*))"
+	}
+	paging := ldap.NewControlPaging(ldapPageSize)
+	var found []string
+	cut := false
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		res, err := ldc.Search(ldap.NewSearchRequest(
+			l.base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
+			0, 10, false,
+			filter, []string{attr}, []ldap.Control{paging},
+		))
+		// A server may refuse to go further.  What it sent is still good.
+		if ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded) {
+			cut = true
+		} else if err != nil {
+			slog.Error("Error while listing from ldap", "error", err)
+			return nil, false, err
+		}
+		if res == nil {
+			break
+		}
+		for _, entry := range res.Entries {
+			if v := entry.GetAttributeValue(attr); v != "" {
+				found = append(found, v)
+			}
+		}
+		control, ok := ldap.FindControl(res.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+		if cut || !ok || len(control.Cookie) == 0 {
+			break
+		}
+		if q.Limit > 0 && len(found) > q.Limit {
+			cut = true
+			break
+		}
+		paging.SetCookie(control.Cookie)
+	}
+
+	// The server has already applied the prefix, under its own case rules.
+	out, truncated := listing.Apply(found, authware.ListQuery{Limit: q.Limit})
+	return out, truncated || cut, nil
 }
 
 func (l *ldapBackend) Name() string {

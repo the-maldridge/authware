@@ -18,3 +18,16 @@ Additionally, you must configure the following variables:
       different, it should usually be set to `memberOf`.
     * `AUTHWARE_LDAP_BIND_TEMPLATE`: The UID template that a user will bind
       as.  Specify as a string with `%s` where the username will go.
+
+Listing users and groups is optional to configure:
+
+    * `AUTHWARE_LDAP_USER_FILTER`: Entries listed as users, named by
+      `uid`.  Defaults to `(objectClass=person)`.
+    * `AUTHWARE_LDAP_GROUP_FILTER`: Entries listed as groups, named by
+      `cn`.  Defaults to the `groupOfNames`, `groupOfUniqueNames`, and
+      `posixGroup` classes.
+
+Listing uses the paged results control and an anonymous bind, so the
+server must allow anonymous reads of those entries under the base DN.
+A listing cut short by the limit, or by the server's own size limit,
+is reported as truncated.

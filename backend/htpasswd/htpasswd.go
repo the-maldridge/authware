@@ -6,12 +6,15 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/tg123/go-htpasswd"
 
 	"github.com/the-maldridge/authware"
+	"github.com/the-maldridge/authware/internal/listing"
 )
 
 var (
@@ -41,6 +44,9 @@ func registerReload(h *htpasswdBackend) {
 				reloadMu.Unlock()
 
 				for _, h := range list {
+					if err := h.loadNames(); err != nil {
+						slog.Warn("Error reloading names for listing", "error", err)
+					}
 					if err := h.f.Reload(nil); err != nil {
 						slog.Warn("Error reloading htpasswd", "error", err)
 					}
@@ -57,7 +63,14 @@ func registerReload(h *htpasswdBackend) {
 type htpasswdBackend struct {
 	f *htpasswd.File
 	g *htpasswd.HTGroup
+
+	// The htpasswd library cannot enumerate, so the names are read from
+	// the files alongside it, and reloaded when it is.
+	userFile, groupFile string
+	names               atomic.Pointer[names]
 }
+
+type names struct{ users, groups []string }
 
 func init() {
 	htpasswdFile = os.Getenv("AUTHWARE_HTPASSWD_FILE")
@@ -89,8 +102,13 @@ func New() (authware.Authenticator, error) {
 	}
 
 	x := htpasswdBackend{
-		f: f,
-		g: g,
+		f:         f,
+		g:         g,
+		userFile:  htpasswdFile,
+		groupFile: htgroupFile,
+	}
+	if err := x.loadNames(); err != nil {
+		return nil, err
 	}
 
 	registerReload(&x)
@@ -111,6 +129,55 @@ func (h *htpasswdBackend) UserGroups(ctx context.Context, user string) (map[stri
 	out := make(map[string]struct{})
 	for _, g := range h.g.GetUserGroups(user) {
 		out[g] = struct{}{}
+	}
+	return out, nil
+}
+
+// ListUsers implements authware.UserLister.
+func (h *htpasswdBackend) ListUsers(ctx context.Context, q authware.ListQuery) ([]string, bool, error) {
+	users, truncated := listing.Apply(h.names.Load().users, q)
+	return users, truncated, nil
+}
+
+// ListGroups implements authware.GroupLister.  Groups with no members are
+// included.
+func (h *htpasswdBackend) ListGroups(ctx context.Context, q authware.ListQuery) ([]string, bool, error) {
+	groups, truncated := listing.Apply(h.names.Load().groups, q)
+	return groups, truncated, nil
+}
+
+// loadNames re-reads both files for listing.  On error the previous names
+// are kept.
+func (h *htpasswdBackend) loadNames() error {
+	users, err := firstFields(h.userFile)
+	if err != nil {
+		return err
+	}
+	groups, err := firstFields(h.groupFile)
+	if err != nil {
+		return err
+	}
+	h.names.Store(&names{users: users, groups: groups})
+	return nil
+}
+
+// firstFields returns the text before the first colon of every entry in an
+// htpasswd or htgroup file.
+func firstFields(path string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for line := range strings.Lines(string(data)) {
+		line = strings.TrimSpace(line)
+		name, _, ok := strings.Cut(line, ":")
+		if !ok || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if name = strings.TrimSpace(name); name != "" {
+			out = append(out, name)
+		}
 	}
 	return out, nil
 }

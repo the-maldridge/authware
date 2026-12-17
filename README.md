@@ -10,6 +10,12 @@ not support.
 For information on how to use this library, consult the [basic
 demo](./demo/basic/).
 
+## Listing
+
+Some backends can enumerate what they hold.  They implement the
+optional `UserLister` and `GroupLister` interfaces, found with a type
+assertion: `htpasswd`, `ldap`, and `netauth` do; `pam` does not.
+
 ## Configuration
 
 All configuration is read from environment variables:
@@ -35,6 +41,11 @@ All configuration is read from environment variables:
   `AUTHWARE_LDAP_GROUPATTR`, `AUTHWARE_LDAP_BIND_TEMPLATE` —
   configuration for the LDAP backend. The bind template is a string
   with `%s` replaced by the username.
+- `AUTHWARE_LDAP_USER_FILTER` / `AUTHWARE_LDAP_GROUP_FILTER` — which
+  entries are listed as users and groups (default `(objectClass=person)`
+  and the `groupOfNames`, `groupOfUniqueNames`, and `posixGroup`
+  classes). Listing names users by `uid` and groups by `cn`, and needs
+  anonymous reads under the base DN.
 - `AUTHWARE_PAM_SERVICE` — PAM service name (default `passwd`). The
   PAM backend must be enabled with `-tags pam`.
 - `AUTHWARE_APITOKEN_FILE` — token file for the `apitoken` backend

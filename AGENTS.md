@@ -32,7 +32,9 @@ cd demo/basic && go run .   # run the demo on :8000 (user/password)
 - `type.go` — core interfaces: `Authenticator`
   (`AuthUserPassword`, `UserGroups`, `Name`), `TokenAuthenticator`
   (`AuthToken`, `Name`), `Factory`, `TokenFactory`, `Middleware`,
-  `User`, `UserKey`, `Session`, and the `UserFromContext` helper.
+  `User`, `UserKey`, `Session`, and the `UserFromContext` helper. It
+  also holds the optional `UserLister` and `GroupLister` interfaces
+  with their `ListQuery`; `internal/listing` applies the query.
   The two credential models are parallel: `Authenticator` validates a
   client-asserted identity (user + password), while
   `TokenAuthenticator` resolves an identity from a bearer token alone.
@@ -97,6 +99,8 @@ constructor arguments:
   `.htpasswd` / `.htgroup`.
 - `AUTHWARE_LDAP_URL`, `AUTHWARE_LDAP_BASEDN`, `AUTHWARE_LDAP_GROUPATTR`
   (usually `memberOf`), `AUTHWARE_LDAP_BIND_TEMPLATE` (string with `%s`).
+- `AUTHWARE_LDAP_USER_FILTER`, `AUTHWARE_LDAP_GROUP_FILTER` — optional,
+  used only for listing.
 - `AUTHWARE_PAM_SERVICE` — default `passwd`.
 - `AUTHWARE_APITOKEN_FILE` — token file for the `apitoken` backend
   (default `.apitokens`). Format: one `<sha256-hex> <identity>

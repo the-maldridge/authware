@@ -94,3 +94,29 @@ type Session struct {
 	Expires time.Time
 	User    User
 }
+
+// ListQuery narrows a listing.
+type ListQuery struct {
+	// Prefix keeps only names starting with it. Matching follows the
+	// backend's own case rules.
+	Prefix string
+
+	// Limit caps the number of names returned. Zero or less means no cap.
+	Limit int
+}
+
+// UserLister is an optional interface for an Authenticator whose backend
+// can enumerate its users.  Callers discover it with a type assertion; a
+// backend that cannot enumerate does not implement it.
+type UserLister interface {
+	// ListUsers returns matching user names, sorted.  truncated reports
+	// that there were more than were returned, in which case which ones
+	// were kept is up to the backend.
+	ListUsers(context.Context, ListQuery) (names []string, truncated bool, err error)
+}
+
+// GroupLister is an optional interface for an Authenticator whose backend
+// can enumerate its groups.  It behaves as UserLister does.
+type GroupLister interface {
+	ListGroups(context.Context, ListQuery) (names []string, truncated bool, err error)
+}
